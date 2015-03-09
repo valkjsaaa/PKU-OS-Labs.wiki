@@ -60,9 +60,18 @@ Questions:
   ...
 ```
 
-```orl     $CR0_PE_ON, %eax``` caused the OS to switch from 
+The `orl     $CR0_PE_ON, %eax` caused the OS to switch from 16-bit real mode to 32-bit protected mode. The `ljmp    $PROT_MODE_CSEG, $protcseg` caused the instruction pointer actually points to a 32-bit code segment.
 
 * What is the last instruction of the boot loader executed, and what is the first instruction of the kernel it just loaded?
+
+``` C
+	// call the entry point from the ELF header
+	// note: does not return!
+	((void (*)(void)) (ELFHDR->e_entry))(); //Last code of bootloader
+```
+
+Then the `%eip` jumps to `*0x10018` where the first line of kernel is run by CPU. 
+
 
 * Where is the first instruction of the kernel?
 
