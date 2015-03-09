@@ -67,12 +67,58 @@ The `orl     $CR0_PE_ON, %eax` caused the OS to switch from 16-bit real mode to 
 ``` C
 	// call the entry point from the ELF header
 	// note: does not return!
-	((void (*)(void)) (ELFHDR->e_entry))(); //Last code of bootloader
+	((void (*)(void)) (ELFHDR->e_entry))(); //Last code of boot loader
 ```
 
 Then the `%eip` jumps to `*0x10018` where the first line of kernel is run by CPU. 
 
+The first line of kernel code is located in `lab/kern/entry.S`.
+
+``` Assembly
+	# Load the physical address of entry_pgdir into cr3.  entry_pgdir
+	# is defined in entrypgdir.c.
+	movl	$(RELOC(entry_pgdir)), %eax
+	movl	%eax, %cr3
+```
 
 * Where is the first instruction of the kernel?
 
+I looked at the compiled boot loader and find the following line is corresponding to the last line of boot loader.
+
+```Assembly
+	// call the entry point from the ELF header
+	// note: does not return!
+	((void (*)(void)) (ELFHDR->e_entry))();
+    7d63:	ff 15 18 00 01 00    	call   *0x10018
+```
+
+By debugging the kernel, I found the pointer in memory location `0x10018` is actually pointed to `0x10000c`, where the entry tag is located in `/lab/kern/boot.S`.
+
+```Assembly
+.globl entry
+entry:
+	movw	$0x1234,0x472			# warm boot
+
+	# We haven't set up virtual memory yet, so we're running from
+	# the physical address the boot loader loaded the kernel at: 1MB
+	# (plus a few bytes).  However, the C code is linked to run at
+	# KERNBASE+1MB.  Hence, we set up a trivial page directory that
+	# translates virtual addresses [KERNBASE, KERNBASE+4MB) to
+	# physical addresses [0, 4MB).  This 4MB region will be
+	# sufficient until we set up our real page table in mem_init
+	# in lab 2.
+
+	# Load the physical address of entry_pgdir into cr3.  entry_pgdir
+	# is defined in entrypgdir.c.
+	movl	$(RELOC(entry_pgdir)), %eax
+	movl	%eax, %cr3
+	# Turn on paging.
+	movl	%cr0, %eax
+	orl	$(CR0_PE|CR0_PG|CR0_WP), %eax
+	movl	%eax, %cr0
+```
+
+It seems that it is about memory paging.
+
 * How does the boot loader decide how many sectors it must read in order to fetch the entire kernel from disk? Where does it find this information?
+
