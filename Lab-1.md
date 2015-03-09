@@ -122,3 +122,30 @@ It seems that it is about memory paging.
 
 * How does the boot loader decide how many sectors it must read in order to fetch the entire kernel from disk? Where does it find this information?
 
+The following code reads ELF sectors in to memory:
+
+```C
+	struct Proghdr *ph, *eph;
+
+	// read 1st page off disk
+	readseg((uint32_t) ELFHDR, SECTSIZE*8, 0);                       //Load the first page which include the ELF Header and Program Header Table.
+
+	// is this a valid ELF?
+	if (ELFHDR->e_magic != ELF_MAGIC)                                //Make sure that it is an ELF file.
+		goto bad;
+
+	// load each program segment (ignores ph flags)
+	ph = (struct Proghdr *) ((uint8_t *) ELFHDR + ELFHDR->e_phoff);  //The first segment
+	eph = ph + ELFHDR->e_phnum;                                      //The end of segment
+	for (; ph < eph; ph++)                                           //Loop through all the segment and load them into proper location of memory
+		// p_pa is the load address of this segment (as well
+		// as the physical address)
+		readseg(ph->p_pa, ph->p_memsz, ph->p_offset);
+```
+
+As stated in the comment in the code, the last few lines of boot loader load every segment of the kernel into the memory:
+1. The boot loader load the first page of kernel ELF file into the memory.
+2. The boot loader reads the start and end address of program header table.
+3. The boot loader loop through each entry of program header table to load each segment of kernel into memory.
+
+As a result, as long as the ELF header and program header table of the kernel ELF file can fits into one page. The boot loader can load every segment of kernel into memory.
