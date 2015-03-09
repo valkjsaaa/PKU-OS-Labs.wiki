@@ -31,4 +31,39 @@ When I want to use the `disassemble` command to dig into the assembly code insid
 
 >Trace into bootmain() in boot/main.c, and then into readsect(). Identify the exact assembly instructions that correspond to each of the statements in readsect(). Trace through the rest of readsect() and back out into bootmain(), and identify the begin and end of the for loop that reads the remaining sectors of the kernel from the disk. Find out what code will run when the loop is finished, set a breakpoint there, and continue to that breakpoint. Then step through the remainder of the boot loader.
 
+Questions:
 
+* At what point does the processor start executing 32-bit code? What exactly causes the switch from 16- to 32-bit mode?
+
+``` Assembly
+  .code16                     # Assemble for 16-bit mode
+
+  ...
+  ...
+  
+  # Switch from real to protected mode, using a bootstrap GDT
+  # and segment translation that makes virtual addresses 
+  # identical to their physical addresses, so that the 
+  # effective memory map does not change during the switch.
+  lgdt    gdtdesc
+  movl    %cr0, %eax
+  orl     $CR0_PE_ON, %eax               # this code select protected mode (32-bit mode) for processor
+  movl    %eax, %cr0
+  
+  # Jump to next instruction, but in 32-bit code segment.
+  # Switches processor into 32-bit mode.
+  ljmp    $PROT_MODE_CSEG, $protcseg     # jump to actual 32-bit code
+
+  .code32                     # Assemble for 32-bit mode
+
+  ...
+  ...
+```
+
+```orl     $CR0_PE_ON, %eax``` caused the OS to switch from 
+
+* What is the last instruction of the boot loader executed, and what is the first instruction of the kernel it just loaded?
+
+* Where is the first instruction of the kernel?
+
+* How does the boot loader decide how many sectors it must read in order to fetch the entire kernel from disk? Where does it find this information?
