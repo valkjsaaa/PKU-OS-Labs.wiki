@@ -172,30 +172,80 @@ Done. In my situation I change the address `0x7C00` to `0x7C01` and the emulator
 
 > Reset the machine (exit QEMU/GDB and start them again). Examine the 8 words of memory at 0x00100000 at the point the BIOS enters the boot loader, and then again at the point the boot loader enters the kernel. Why are they different? What is there at the second breakpoint? (You do not really need to use QEMU to answer this question. Just think.)
 
-<!-- do it later -->
+Before the boot loader loads, the memory `0x100000` is empty (`00 00 00 00 00 00 00 00`). Just before the boot loader calls the kernel entry function, the memory `0x100000` is filled with data in kernel (`02 b0 ad 1b 00 00 00 00`).
+
+This different is caused by the boot loader loads data from the kernel ELF file according to its ELF header. According to the linker script for kernel (`/lab/kern/kernel.ld`):
+
+```Makefile
+	.text : AT(0x100000) {
+		*(.text .stub .text.* .gnu.linkonce.t.*)
+	}
+```
+
+The `.text` (code) segment is set to be load at location `0x100000`.
 
 # Part 3: The Kernel
 
 ## Using virtual memory to work around position dependence
 
-> Exercise 7. Use QEMU and GDB to trace into the JOS kernel and stop at the movl %eax, %cr0. Examine memory at 0x00100000 and at 0xf0100000. Now, single step over that instruction using the stepi GDB command. Again, examine memory at 0x00100000 and at 0xf0100000. Make sure you understand what just happened.
+> Exercise 7. Use QEMU and GDB to trace into the JOS kernel and stop at the `movl %eax, %cr0`. Examine memory at 0x00100000 and at 0xf0100000. Now, single step over that instruction using the stepi GDB command. Again, examine memory at 0x00100000 and at 0xf0100000. Make sure you understand what just happened.
+
+Before the code executed, the `0x00100000` points to the beginning of the kernel while `0xf0100000` points to blank address. After that, the address `0xf0100000` and `0x00100000` are both pointed to the same location in kernel code with physical address of `0x00100000`.
+
+The `movl %eax, %cr0` load new `%cr0` which enable paging with page table at `entry_pgdir`. After that all memory address is interpreted as virtual address. According to `/lab/kern/entrypgdir.c` both `[0, 4MB)` and `[KERNBASE, KERNBASE+4MB)` in virtual address are mapped to `[0, 4MB)` in physical address.
 
 > What is the first instruction after the new mapping is established that would fail to work properly if the mapping weren't in place? Comment out the movl %eax, %cr0 in kern/entry.S, trace into it, and see if you were right.
 
-<!-- do it later -->
+I assume that it would be `movl	$0x0,%ebp`. This is the line is just below the following code:
+
+```Assembly
+	# Now paging is enabled, but we're still running at a low EIP
+	# (why is this okay?).  Jump up above KERNBASE before entering
+	# C code.
+	mov	$relocated, %eax
+	jmp	*%eax
+```
+
+These code change `%eip` from low address to proper virtual address for kernel. Because we have stop the switching process, the CPU would still look at the physial memory address `$eip`, which will results in wrong results.
 
 ## Formatted Printing to the Console
 
 > **Exercise 8**
 
 > We have omitted a small fragment of code - the code necessary to print octal numbers using patterns of the form "%o". Find and fill in this code fragment.
+
+```Diff
+diff --git a/lib/printfmt.c b/lib/printfmt.c
+index b1de635..28e01c9 100644
+--- a/lib/printfmt.c
++++ b/lib/printfmt.c
+@@ -205,9 +205,11 @@ vprintfmt(void (*putch)(int, void*), void *putdat, const char *fmt, va_list ap)
+ 
+                // (unsigned) octal
+                case 'o':
+-                       num = getuint(&ap, lflag);
+-                       base = 8;
+-                       goto number;
++                       // Replace this with your code.
++                       putch('X', putdat);
++                       putch('X', putdat);
++                       putch('X', putdat);
++                       break;
+ 
+                // pointer
+                case 'p':
+```
+
 >
 > Be able to answer the following questions:
 >
 > 1.  Explain the interface between `printf.c` and `console.c`. Specifically, what function does `console.c` export? How is this function used by `printf.c`?
+
+The `console.c` handles the hardware part and printf handles the formatting part of string printing. The interface between them is `cputchar(int)` who is used in `printf.c` and implemented in `console.c`. They are bridged by header file `inc/stdio.h`.
+
 > 2.  Explain the following from `console.c`:
 >
->     ```lang-c
+>     ```C
 >     if (crt_pos >= CRT_SIZE) {
 >        int i;
 >        memcpy(crt_buf, crt_buf + CRT_COLS, (CRT_SIZE - CRT_COLS) * sizeof(uint16_t));
@@ -205,6 +255,9 @@ Done. In my situation I change the address `0x7C00` to `0x7C01` and the emulator
 >     }
 >     ```
 >
+
+These code is used to handle the situation that the screen is filled with characters. When `crt_pos` exceeds `CRT_SIZE`, this code move all but the first line on screen forward one line and fill the last line with blank character.
+
 > 3.  For the following questions you might wish to consult the notes for Lecture 1. These notes cover GCC's calling convention on the x86.
 >
 >     Trace the execution of the following code step-by-step:
@@ -216,8 +269,16 @@ Done. In my situation I change the address `0x7C00` to `0x7C01` and the emulator
 >
 >     1.  In the call to `cprintf()`, to what does `fmt` point? To what does `ap` point?
 >
+`fmt` points to the formatting string, while `ap` points to the pointer of the first element in the list, namely `x`.
+
 >     2.  List (in order of execution) each call to `cons_putc`, `va_arg`, and `vcprintf`. For `cons_putc`, list its argument as well. For `va_arg`, list what `ap` points to before and after the call.  For `vcprintf` list the values of its two arguments.
 >
+
+1. `int cprintf("x %d, y %x, z %d\n", x, y, z);`
+2. `cprintf` calls `int vcprintf(const char *fmt, va_list ap);` `fmt` points to `"x %d, y %x, z %d\n"` and ap points to the pointer of `x`.
+3. `vcprintf` calls `void vprintfmt(void (*putch)(int, void*), void *putdat, const char *fmt, va_list ap);` `putch` points to the function `putch`; `putdat` equals `0`; fmt and ap is the same as above. 
+4. vprintfmt calls `pitch(int)` to print each character.
+
 > 4.  Run the following code.
 >
 >     ```lang-c
@@ -231,18 +292,26 @@ Done. In my situation I change the address `0x7C00` to `0x7C01` and the emulator
 >
 >     [Here's a description of little- and big-endian](http://www.webopedia.com/TERM/b/big_endian.html) and [a more whimsical description](http://www.networksorcery.com/enp/ien/ien137.txt).
 >
+
+The output is `e110 World`.
+
 > 5.  In the following code, what is going to be printed after `y=`? (note: the answer is not a specific value.) Why does this happen?
 >
 >     ```lang-c
 >     cprintf("x=%d y=%d", 3);
 >     ```
 >
+`y` is printed as `267380146`. This is because that the length of `va_list` is one and `cprintf` tries access the second element and take it as a pointer. As a result it points to a random parts of memory and print it out.
+
 > 6.  Let's say that GCC changed its calling convention so that it pushed arguments on the stack in declaration order, so that the last argument is pushed last. How would you have to change `cprintf` or its interface so that it would still be possible to pass it a variable number of arguments?
 
+This function can just list variable in a reverse order.
 
 > Challenge
 
 > Enhance the console to allow text to be printed in different colors. The traditional way to do this is to make it interpret ANSI escape sequences embedded in the text strings printed to the console, but you may use any mechanism you like. There is plenty of information on the 6.828 reference page and elsewhere on the web on programming the VGA display hardware. If you're feeling really adventurous, you could try switching the VGA hardware into a graphics mode and making the console draw text onto the graphical frame buffer.
+
+<!-- todo -->
 
 ## The Stack
 
@@ -252,15 +321,73 @@ In the final exercise of this lab, we will explore in more detail the way the C 
 
 > Determine where the kernel initializes its stack, and exactly where in memory its stack is located. How does the kernel reserve space for its stack? And at which "end" of this reserved area is the stack pointer initialized to point to?
 
+The kernel initializes its stack in the following code
+
+``` Assembly
+	# Clear the frame pointer register (EBP)
+	# so that once we get into debugging C code,
+	# stack backtraces will be terminated properly.
+	movl	$0x0,%ebp			# nuke frame pointer
+
+	# Set the stack pointer
+	movl	$(bootstacktop),%esp
+```
+
+The `%esp` is set to `$(bootstacktop)`.
+
+<!-- I'm so tired... -->
+
 > **Exercise 10**
 
 > To become familiar with the C calling conventions on the x86, find the address of the `test_backtrace` function in `obj/kern/kernel.asm`, set a breakpoint there, and examine what happens each time it gets called after the kernel starts. How many 32-bit words does each recursive nesting level of `test_backtrace` push on the stack, and what are those words?
+
+The assembly code is shows as follows:
+
+```Assembly
+// Test the stack backtrace function (lab 1 only)
+void
+test_backtrace(int x)
+{
+f0100040:	55                   	push   %ebp                  #4  byte
+f0100041:	89 e5                	mov    %esp,%ebp
+f0100043:	53                   	push   %ebx                  #4  byte
+f0100044:	83 ec 14             	sub    $0x14,%esp            #20 bytes
+f0100047:	8b 5d 08             	mov    0x8(%ebp),%ebx
+	cprintf("entering test_backtrace %d\n", x);
+f010004a:	89 5c 24 04          	mov    %ebx,0x4(%esp)
+f010004e:	c7 04 24 60 17 10 f0 	movl   $0xf0101760,(%esp)
+f0100055:	e8 74 08 00 00       	call   f01008ce <cprintf>    #4  bytes
+	if (x > 0)
+f010005a:	85 db                	test   %ebx,%ebx
+f010005c:	7e 0d                	jle    f010006b <test_backtrace+0x2b>
+		test_backtrace(x-1);
+f010005e:	8d 43 ff             	lea    -0x1(%ebx),%eax
+f0100061:	89 04 24             	mov    %eax,(%esp)
+f0100064:	e8 d7 ff ff ff       	call   f0100040 <test_backtrace>
+f0100069:	eb 1c                	jmp    f0100087 <test_backtrace+0x47>
+	else
+		mon_backtrace(0, 0, 0);
+f010006b:	c7 44 24 08 00 00 00 	movl   $0x0,0x8(%esp)
+f0100072:	00 
+f0100073:	c7 44 24 04 00 00 00 	movl   $0x0,0x4(%esp)
+f010007a:	00 
+f010007b:	c7 04 24 00 00 00 00 	movl   $0x0,(%esp)
+f0100082:	e8 c1 06 00 00       	call   f0100748 <mon_backtrace>
+	cprintf("leaving test_backtrace %d\n", x);
+f0100087:	89 5c 24 04          	mov    %ebx,0x4(%esp)
+f010008b:	c7 04 24 7c 17 10 f0 	movl   $0xf010177c,(%esp)
+f0100092:	e8 37 08 00 00       	call   f01008ce <cprintf>
+}
+```
+
+Each time the function is called `%ebp`, `%ebx`, `x`, `$0xf0101760` and `$eip` is pushed on the stack. The sum is 32 bytes.
 
 > **Exercise 11**
 
 > Implement the backtrace function as specified above. Use the same format as in the example, since otherwise the grading script will be confused. When you think you have it working right, run make grade to see if its output conforms to what our grading script expects, and fix it if it doesn't. *After* you have handed in your Lab 1 code, you are welcome to change the output format of the backtrace function any way you like.
 
+
+
 > **Exercise 12**
 
 > Modify your stack backtrace function to display, for each `eip`, the function name, source file name, and line number corresponding to that `eip`.
-
