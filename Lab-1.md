@@ -164,3 +164,103 @@ I believe this is already covered in Introduction to Computing class.
 
 > Exercise 5. Trace through the first few instructions of the boot loader again and identify the first instruction that would "break" or otherwise do the wrong thing if you were to get the boot loader's link address wrong. Then change the link address in boot/Makefrag to something wrong, run make clean, recompile the lab with make, and trace into the boot loader again to see what happens. Don't forget to change the link address back and make clean again afterward!
 
+Done. In my situation I change the address `0x7C00` to `0x7C01` and the emulator stuck into a infinite loop 😝.
+
+<!-- possible explaination -->
+
+> Exercise 6. We can examine memory using GDB's x command. The GDB manual has full details, but for now, it is enough to know that the command x/Nx ADDR prints N words of memory at ADDR. (Note that both 'x's in the command are lowercase.) Warning: The size of a word is not a universal standard. In GNU assembly, a word is two bytes (the 'w' in xorw, which stands for word, means 2 bytes).
+
+> Reset the machine (exit QEMU/GDB and start them again). Examine the 8 words of memory at 0x00100000 at the point the BIOS enters the boot loader, and then again at the point the boot loader enters the kernel. Why are they different? What is there at the second breakpoint? (You do not really need to use QEMU to answer this question. Just think.)
+
+<!-- do it later -->
+
+# Part 3: The Kernel
+
+## Using virtual memory to work around position dependence
+
+> Exercise 7. Use QEMU and GDB to trace into the JOS kernel and stop at the movl %eax, %cr0. Examine memory at 0x00100000 and at 0xf0100000. Now, single step over that instruction using the stepi GDB command. Again, examine memory at 0x00100000 and at 0xf0100000. Make sure you understand what just happened.
+
+> What is the first instruction after the new mapping is established that would fail to work properly if the mapping weren't in place? Comment out the movl %eax, %cr0 in kern/entry.S, trace into it, and see if you were right.
+
+<!-- do it later -->
+
+## Formatted Printing to the Console
+
+> **Exercise 8**
+
+> We have omitted a small fragment of code - the code necessary to print octal numbers using patterns of the form "%o". Find and fill in this code fragment.
+>
+> Be able to answer the following questions:
+>
+> 1.  Explain the interface between `printf.c` and `console.c`. Specifically, what function does `console.c` export? How is this function used by `printf.c`?
+> 2.  Explain the following from `console.c`:
+>
+>     ```lang-c
+>     if (crt_pos >= CRT_SIZE) {
+>        int i;
+>        memcpy(crt_buf, crt_buf + CRT_COLS, (CRT_SIZE - CRT_COLS) * sizeof(uint16_t));
+>        for (i = CRT_SIZE - CRT_COLS; i < CRT_SIZE; i++)
+>            crt_buf[i] = 0x0700 | ' ';
+>        crt_pos -= CRT_COLS;
+>     }
+>     ```
+>
+> 3.  For the following questions you might wish to consult the notes for Lecture 1. These notes cover GCC's calling convention on the x86.
+>
+>     Trace the execution of the following code step-by-step:
+>
+>     ```lang-c
+>     int x = 1, y = 3, z = 4;
+>     cprintf("x %d, y %x, z %d\n", x, y, z);
+>     ```
+>
+>     1.  In the call to `cprintf()`, to what does `fmt` point? To what does `ap` point?
+>
+>     2.  List (in order of execution) each call to `cons_putc`, `va_arg`, and `vcprintf`. For `cons_putc`, list its argument as well. For `va_arg`, list what `ap` points to before and after the call.  For `vcprintf` list the values of its two arguments.
+>
+> 4.  Run the following code.
+>
+>     ```lang-c
+>     unsigned int i = 0x00646c72;
+>     cprintf("H%x Wo%s", 57616, &i);
+>     ```
+>
+>     What is the output? Explain how this output is arrived at in the step-by-step manner of the previous exercise. [Here's an ASCII table](http://web.cs.mun.ca/~michael/c/ascii-table.html) that maps bytes to characters.
+>
+>     The output depends on that fact that the x86 is little-endian. If the x86 were instead big-endian what would you set `i` to in order to yield the same output? Would you need to change `57616` to a different value?
+>
+>     [Here's a description of little- and big-endian](http://www.webopedia.com/TERM/b/big_endian.html) and [a more whimsical description](http://www.networksorcery.com/enp/ien/ien137.txt).
+>
+> 5.  In the following code, what is going to be printed after `y=`? (note: the answer is not a specific value.) Why does this happen?
+>
+>     ```lang-c
+>     cprintf("x=%d y=%d", 3);
+>     ```
+>
+> 6.  Let's say that GCC changed its calling convention so that it pushed arguments on the stack in declaration order, so that the last argument is pushed last. How would you have to change `cprintf` or its interface so that it would still be possible to pass it a variable number of arguments?
+
+
+> Challenge
+
+> Enhance the console to allow text to be printed in different colors. The traditional way to do this is to make it interpret ANSI escape sequences embedded in the text strings printed to the console, but you may use any mechanism you like. There is plenty of information on the 6.828 reference page and elsewhere on the web on programming the VGA display hardware. If you're feeling really adventurous, you could try switching the VGA hardware into a graphics mode and making the console draw text onto the graphical frame buffer.
+
+## The Stack
+
+In the final exercise of this lab, we will explore in more detail the way the C language uses the stack on the x86, and in the process write a useful new kernel monitor function that prints a *backtrace* of the stack: a list of the saved Instruction Pointer (IP) values from the nested `call` instructions that led to the current point of execution.
+
+> **Exercise 9**
+
+> Determine where the kernel initializes its stack, and exactly where in memory its stack is located. How does the kernel reserve space for its stack? And at which "end" of this reserved area is the stack pointer initialized to point to?
+
+> **Exercise 10**
+
+> To become familiar with the C calling conventions on the x86, find the address of the `test_backtrace` function in `obj/kern/kernel.asm`, set a breakpoint there, and examine what happens each time it gets called after the kernel starts. How many 32-bit words does each recursive nesting level of `test_backtrace` push on the stack, and what are those words?
+
+> **Exercise 11**
+
+> Implement the backtrace function as specified above. Use the same format as in the example, since otherwise the grading script will be confused. When you think you have it working right, run make grade to see if its output conforms to what our grading script expects, and fix it if it doesn't. *After* you have handed in your Lab 1 code, you are welcome to change the output format of the backtrace function any way you like.
+
+> **Exercise 12**
+
+> Modify your stack backtrace function to display, for each `eip`, the function name, source file name, and line number corresponding to that `eip`.
+
