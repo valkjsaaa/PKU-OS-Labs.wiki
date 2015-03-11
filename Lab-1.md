@@ -315,7 +315,7 @@ I have implemented full ANSI fore/background color support. I refer to FFmpeg's 
 
 The running result is shown below:
 
-
+[[images/colorful_console.png]]
 
 Here is the patch:
 
