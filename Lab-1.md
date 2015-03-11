@@ -293,7 +293,7 @@ These code is used to handle the situation that the screen is filled with charac
 >     [Here's a description of little- and big-endian](http://www.webopedia.com/TERM/b/big_endian.html) and [a more whimsical description](http://www.networksorcery.com/enp/ien/ien137.txt).
 >
 
-The output is `e110 World`.
+The output is `He110 World`.
 
 > 5.  In the following code, what is going to be printed after `y=`? (note: the answer is not a specific value.) Why does this happen?
 >
@@ -311,7 +311,208 @@ This function can just list variable in a reverse order.
 
 > Enhance the console to allow text to be printed in different colors. The traditional way to do this is to make it interpret ANSI escape sequences embedded in the text strings printed to the console, but you may use any mechanism you like. There is plenty of information on the 6.828 reference page and elsewhere on the web on programming the VGA display hardware. If you're feeling really adventurous, you could try switching the VGA hardware into a graphics mode and making the console draw text onto the graphical frame buffer.
 
-<!-- todo -->
+I have implemented full ANSI fore/background color support. I refer to FFmpeg's ASCII/ANSI art decoder to convert ANSI color index to CGA color index. I implemented a finite state machine to recognize ANSI code and extract the color code. I place the recognition logic in `putch` function to provide same behaviour as current `printf` in standard c library (`printf` does not require ANSI code to be placed in format string, ANSI code in literal string being passed into `printf` can also function properly).
+
+Here is the patch:
+
+```Diff
+diff --git a/kern/console.c b/kern/console.c
+index d1deda6..ba97f52 100644
+--- a/kern/console.c
++++ b/kern/console.c
+@@ -129,6 +129,14 @@ static unsigned addr_6845;
+ static uint16_t *crt_buf;
+ static uint16_t crt_pos;
+ 
++extern char ansi_fmt_buffer[100];
++extern uint16_t ansi_fmt_ptr;
++
++extern uint16_t foreground_color;
++extern uint16_t background_color;
++
++extern ansi_state state;
++
+ static void
+ cga_init(void)
+ {
+@@ -155,16 +163,20 @@ cga_init(void)
+ 
+ 	crt_buf = (uint16_t*) cp;
+ 	crt_pos = pos;
+-}
+ 
++	ansi_fmt_ptr = 0;
+ 
++	foreground_color = 7;
++	background_color = 0;
++
++	state = NORMAL;
++}
+ 
+ static void
+ cga_putc(int c)
+ {
+-	// if no attribute given, then use black on white
+-	if (!(c & ~0xFF))
+-		c |= 0x0700;
++
++	c = (((c&0xff)|foreground_color<<8)|background_color<<12);
+ 
+ 	switch (c & 0xff) {
+ 	case '\b':
+diff --git a/kern/console.h b/kern/console.h
+index 3668626..1a6e0e4 100644
+--- a/kern/console.h
++++ b/kern/console.h
+@@ -23,4 +23,6 @@ int cons_getc(void);
+ void kbd_intr(void); // irq 1
+ void serial_intr(void); // irq 4
+ 
++typedef enum {NORMAL, START, ESCAPING, OVERFLOW} ansi_state;
++
+ #endif /* _CONSOLE_H_ */
+diff --git a/kern/monitor.c b/kern/monitor.c
+index 7bbc4b9..ffcc940 100644
+--- a/kern/monitor.c
++++ b/kern/monitor.c
+@@ -138,7 +138,7 @@ monitor(struct Trapframe *tf)
+ {
+ 	char *buf;
+ 
+-	cprintf("Welcome to the JOS kernel monitor!\n");
++	cprintf("\x1B]31;32;33;42mWelcome to the JOS kernel monitor!\n");
+ 	cprintf("Type 'help' for a list of commands.\n");
+ 
+ 
+diff --git a/kern/printf.c b/kern/printf.c
+index 6932ca5..c4a8ad1 100644
+--- a/kern/printf.c
++++ b/kern/printf.c
+@@ -4,13 +4,122 @@
+ #include <inc/types.h>
+ #include <inc/stdio.h>
+ #include <inc/stdarg.h>
++#include <kern/console.h>
+ 
++char ansi_fmt_buffer[100];
++uint16_t ansi_fmt_ptr = 0;
++
++uint16_t foreground_color = 7;
++uint16_t background_color = 0;
++
++/** map ansi color index to cga palette index */
++static const uint8_t ansi_to_cga[16] = {
++	0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15
++};
++
++ansi_state state = NORMAL;
++
++bool 
++is_char(int ch)
++{
++	return (ch>=0x41&&ch<=0x5A)||(ch>=0x61&&ch<=0x7A);
++}
++
++bool 
++is_digit(int ch)
++{
++	return (ch>=0x30&&ch<=0x39);
++}
++
++int 
++parse_int(char* start, char* end){
++	int result = 0;
++	for (start; start < end; ++start)
++	{
++		if(is_digit(*start)) {
++			result *= 10;
++			result += *start-0x30;
++		}
++	}
++	return result;
++}
++
++void
++apply_ansi_color(int color_idx)
++{
++	if(color_idx>=30 && color_idx<40) {
++		foreground_color = ansi_to_cga[color_idx-30];
++	}
++	else if(color_idx>=40 && color_idx<50){
++		background_color = ansi_to_cga[color_idx-40];
++	}
++	return;
++}
++
++void
++apply_ansi_control(char * control_string, char command)
++{
++	char* back = control_string;
++	if(command == 'm') {
++		for (back; *back; ++back)
++		{
++			if(*back == ';'){
++				apply_ansi_color(parse_int(control_string, back));
++				control_string = back+1;
++			}
++		}
++		if(control_string<back) {
++			apply_ansi_color(parse_int(control_string, back));
++		}
++	}
++	return;
++}
+ 
+ static void
+ putch(int ch, int *cnt)
+ {
+-	cputchar(ch);
+ 	*cnt++;
++	switch(state){
++		case NORMAL:
++		{
++			if( ch == '\x1B' ) {
++				state = START;
++			}
++			else {
++				cputchar(ch);
++			}
++			break;
++		}
++		case START:{
++			if(ch == ']'){
++				state = ESCAPING;
++			}else{
++				cputchar('\x1B');
++				cputchar(ch);
++			}
++		}
++		case ESCAPING:
++		{
++			if(is_char(ch)) {
++				ansi_fmt_buffer[ansi_fmt_ptr] = '\0';
++				apply_ansi_control(ansi_fmt_buffer, ch);
++				ansi_fmt_ptr = 0;
++				state = NORMAL;
++			}else if(ansi_fmt_ptr == 99){
++				state = OVERFLOW;
++			}else{
++				ansi_fmt_buffer[ansi_fmt_ptr] = ch;
++				ansi_fmt_ptr++;
++				state = ESCAPING;
++			}
++		}
++		case OVERFLOW:
++		{
++			if(is_char(ch)) {
++				state = NORMAL;
++			}
++		}
++	}
+ }
+ 
+ int
+```
 
 ## The Stack
 
@@ -386,8 +587,65 @@ Each time the function is called `%ebp`, `%ebx`, `x`, `$0xf0101760` and `$eip` i
 
 > Implement the backtrace function as specified above. Use the same format as in the example, since otherwise the grading script will be confused. When you think you have it working right, run make grade to see if its output conforms to what our grading script expects, and fix it if it doesn't. *After* you have handed in your Lab 1 code, you are welcome to change the output format of the backtrace function any way you like.
 
-
-
 > **Exercise 12**
 
 > Modify your stack backtrace function to display, for each `eip`, the function name, source file name, and line number corresponding to that `eip`.
+
+The first question is quite straight forward. `%ebp` can be read by `read_ebp()` and all other argument and `%eip` can be read from relative position on the stack.
+
+Thes second question involve the implementation of `debuginfo_eip`. This can be easily done by looking at those comments. With the implementation of `debuginfo_eip`, the rest of the question is not hard.
+
+```Diff
+diff --git a/kern/kdebug.c b/kern/kdebug.c
+index 9547143..e214660 100644
+--- a/kern/kdebug.c
++++ b/kern/kdebug.c
+@@ -180,6 +180,10 @@ debuginfo_eip(uintptr_t addr, struct Eipdebuginfo *info)
+ 	//	which one.
+ 	// Your code here.
+ 
++	stab_binsearch(stabs, &lline, &rline, N_SLINE, addr);
++	if(lline > rline)
++		return -1;
++	info->eip_line =  stabs[rline].n_desc;
+ 
+ 	// Search backwards from the line number for the relevant filename
+ 	// stab.
+diff --git a/kern/monitor.c b/kern/monitor.c
+index f8a934a..7bbc4b9 100644
+--- a/kern/monitor.c
++++ b/kern/monitor.c
+@@ -58,7 +58,32 @@ mon_kerninfo(int argc, char **argv, struct Trapframe *tf)
+ int
+ mon_backtrace(int argc, char **argv, struct Trapframe *tf)
+ {
+-	// Your code here.
++    uint32_t *ebp = (uint32_t*)read_ebp();
++    uint32_t eip = ebp[1];
++    struct Eipdebuginfo info;
++
++    cprintf ("Stack backtrace:\n");
++    while (ebp){
++        cprintf ("  ebp %08x  eip %08x  args  ", ebp, eip);
++
++        int i = 2;
++        for (i; i < 7; ++i)
++        {
++			cprintf("%08x ", ebp[i]);
++        }
++        cprintf("\n");
++
++        debuginfo_eip(eip,&info);
++        cprintf ("         %s:%d: %.*s+%d\n",
++                 info.eip_file,
++                 info.eip_line,
++                 info.eip_fn_namelen,
++                 info.eip_fn_name,
++                 ebp[1]-info.eip_fn_addr);
++
++        ebp = (uint32_t*) ebp[0];
++        eip = ebp[1];
++    }
+ 	return 0;
+ }
+```
