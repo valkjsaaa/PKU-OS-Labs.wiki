@@ -311,7 +311,11 @@ This function can just list variable in a reverse order.
 
 > Enhance the console to allow text to be printed in different colors. The traditional way to do this is to make it interpret ANSI escape sequences embedded in the text strings printed to the console, but you may use any mechanism you like. There is plenty of information on the 6.828 reference page and elsewhere on the web on programming the VGA display hardware. If you're feeling really adventurous, you could try switching the VGA hardware into a graphics mode and making the console draw text onto the graphical frame buffer.
 
-I have implemented full ANSI fore/background color support. I refer to FFmpeg's ASCII/ANSI art decoder to convert ANSI color index to CGA color index. I implemented a finite state machine to recognize ANSI code and extract the color code. I place the recognition logic in `putch` function to provide same behaviour as current `printf` in standard c library (`printf` does not require ANSI code to be placed in format string, ANSI code in literal string being passed into `printf` can also function properly).
+I have implemented full ANSI fore/background color support. I refer to FFmpeg's ASCII/ANSI art decoder to convert ANSI color index to CGA color index. I implemented a finite state machine to recognize ANSI code and extract the color code. I place the recognition logic in `putch` function to provide same behaviour as current `printf` in standard c library (`printf` does not require ANSI code to be placed in format string, ANSI code in literal string being passed into `printf` can also function properly). Notably, my implementation support to display color character in both native console (serial port) and CGA interface.
+
+The running result is shown below:
+
+
 
 Here is the patch:
 
