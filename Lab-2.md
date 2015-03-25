@@ -1,13 +1,13 @@
 Self Assessment
----------------
+===============
 
 I have finished all the exercise and question. In addition, I have finshied 2 more challenges.
 
 Question Detail
----------------
+===============
 
 Part 1: Physical Page Management
-================================
+--------------------------------
 > **Exercise 1**
 
 > In the file `kern/pmap.c`, you must implement code for the following functions (probably in the order given).
@@ -49,7 +49,7 @@ The `page_alloc` function is trival. It only needs to make sure that page_free_l
 The `page_free` function is as trival as the `page_alloc` function...
 
 Part 2: Virtual Memory
-======================
+----------------------
 
 > **Exercise 2**
 
@@ -118,7 +118,7 @@ This function insert a physical page at a specific virtual address. The comment 
 A better solution is done by checking whether the page is already mapped at the same virtual address. If not the previous page is removed and the reference count of the current page is incremented. Then no matter what physical page is mapped to this virtual address. The page table entry is set to current page.
 
 Part 3: Kernel Address Space
-============================
+----------------------------
 
 ### Permissions and Fault Isolation
 
