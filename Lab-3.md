@@ -1,3 +1,7 @@
+### Summary
+
+I have finished all the exercises/questions. In addition, I have achieved 2 challenges.
+
 ### Allocating the Environments Array
 
 > **Exercise 1**
