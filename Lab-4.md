@@ -1115,6 +1115,206 @@ index 13adce5..d1b4d6f 100644
  }
 ```
 
+> Challenge! Implement a shared-memory fork() called sfork(). This version
+> should have the parent and child share all their memory pages (so writes in
+> one environment appear in the other) except for pages in the stack area,
+> which should be treated in the usual copy-on-write manner. Modify
+> user/forktree.c to use sfork() instead of regular fork(). Also, once you
+> have finished implementing IPC in part C, use your sfork() to run
+> user/pingpongs. You will have to find a new way to provide the
+> functionality of the global thisenv pointer.
+
+Modified `thisenv` to a macro. Added `sfork`.
+
+```diff
+diff --git a/inc/lib.h b/inc/lib.h
+index 2d3c26b..5907499 100644
+--- a/inc/lib.h
++++ b/inc/lib.h
+@@ -25,7 +25,8 @@ void  umain(int argc, char **argv);
+ 
+ // libmain.c or entry.S
+ extern const char *binaryname;
+-extern const volatile struct Env *thisenv;
++// extern const volatile struct Env *thisenv;
++#define thisenv (&envs[ENVX(sys_getenvid())])
+ extern const volatile struct Env envs[NENV];
+ extern const volatile struct PageInfo pages[];
+
+diff --git a/lib/fork.c b/lib/fork.c
+index b93b815..1dd99e9 100644
+--- a/lib/fork.c
++++ b/lib/fork.c
+@@ -117,7 +117,7 @@ fork(void)
+    if (child_envid == 0)
+    {
+        set_pgfault_handler(pgfault);
+-       thisenv = &envs[ENVX(sys_getenvid())];
++       // thisenv = &envs[ENVX(sys_getenvid())];
+        return 0;
+    }
+    int i;
+@@ -137,10 +137,87 @@ fork(void)
+    return child_envid;
+ }
+ 
++//
++// Map our virtual page pn (address pn*PGSIZE) into the target envid
++// at the same virtual address.  If the page is writable or copy-on-write,
++// the new mapping must be created copy-on-write, and then our mapping must be
++// marked copy-on-write as well.  (Exercise: Why do we need to mark ours
++// copy-on-write again if it was already copy-on-write at the beginning of
++// this function?)
++//
++// Returns: 0 on success, < 0 on error.
++// It is also OK to panic on error.
++//
++static int
++sduppage(envid_t envid, unsigned pn)
++{
++   int r;
++
++   // LAB 4: Your code here.
++   sys_page_map(0, PGADDR(0, pn, 0),
++                    envid, PGADDR(0, pn, 0),
++                    (((uvpt[pn] & PTE_SYSCALL))));
++   return 0;
++}
++
+ // Challenge!
+ int
+ sfork(void)
+ {
+-   panic("sfork not implemented");
+-   return -E_INVAL;
++   // LAB 4: Your code here.
++   set_pgfault_handler(pgfault);
++   envid_t child_envid = sys_exofork();
++   if (child_envid < 0)
++   {
++       panic("fork failed");
++   }
++   if (child_envid == 0)
++   {
++       set_pgfault_handler(pgfault);
++       // thisenv = &envs[ENVX(sys_getenvid())];
++       return 0;
++   }
++   uintptr_t i;
++   for (i = USTACKTOP - PGSIZE; i >= UTEXT; i -= PGSIZE)
++   {
++       if ((uvpd[PDX(i)] & PTE_P) &&
++           (uvpt[PGNUM(i)] & PTE_P) &&
++           (uvpt[PGNUM(i)] & PTE_U))
++       {
++           cprintf("fork:%x\n", i);
++           duppage(child_envid, PGNUM(i));
++       }
++       else
++       {
++           break;
++       }
++   }
++   cprintf("next\n");
++   for (i; i > 0; i -= PGSIZE)
++   {
++       if ((uvpd[PDX(i)] & PTE_P) &&
++           (uvpt[PGNUM(i)] & PTE_P) &&
++           (uvpt[PGNUM(i)] & PTE_U))
++       {
++           cprintf("fork:%x\n", i);
++           sduppage(child_envid, PGNUM(i));
++       }
++   }
++   cprintf("next\n");
++   // for (i = 0; i < USTACKTOP; i += PGSIZE)
++   // {
++   //  if ((uvpd[PDX(i)] & PTE_P) &&
++   //      (uvpt[PGNUM(i)] & PTE_P) &&
++   //      (uvpt[PGNUM(i)] & PTE_U))
++   //  {
++   //      cprintf("fork:%d\n", i);
++   //      duppage(child_envid, PGNUM(i));
++   //  }
++   // }
++   cprintf("sfork end\n");
++   extern void _pgfault_upcall();
++   sys_page_alloc(child_envid, (void *)(0xeebff000), PTE_U|PTE_W|PTE_P);
++   sys_env_set_pgfault_upcall(child_envid, _pgfault_upcall);
++   sys_env_set_status(child_envid, ENV_RUNNABLE);
++   return child_envid;
+ }
+diff --git a/lib/ipc.c b/lib/ipc.c
+index f77f9f0..d741aa8 100644
+--- a/lib/ipc.c
++++ b/lib/ipc.c
+@@ -39,6 +39,7 @@ ipc_recv(envid_t *from_env_store, void *pg, int *perm_store)
+    }
+    if (from_env_store)
+    {
++       cprintf("thisenv->env_ipc_from = %d\n", thisenv->env_ipc_from);
+        *from_env_store = thisenv->env_ipc_from;
+    }
+    return thisenv->env_ipc_value;
+diff --git a/lib/libmain.c b/lib/libmain.c
+index 17ec5eb..9b71e08 100644
+--- a/lib/libmain.c
++++ b/lib/libmain.c
+@@ -5,7 +5,7 @@
+ 
+ extern void umain(int argc, char **argv);
+ 
+-const volatile struct Env *thisenv;
++// const volatile struct Env *thisenv;
+ const char *binaryname = "<unknown>";
+ 
+ void
+@@ -13,7 +13,7 @@ libmain(int argc, char **argv)
+ {
+    // set thisenv to point at our Env structure in envs[].
+    // LAB 3: Your code here.
+-   thisenv = (struct Env *) envs + ENVX(sys_getenvid());
++   // thisenv = (struct Env *) envs + ENVX(sys_getenvid());
+ 
+    // save the name of the program so that panic() can use it
+    if (argc > 0)
+diff --git a/user/dumbfork.c b/user/dumbfork.c
+index e5e433c..254a643 100644
+--- a/user/dumbfork.c
++++ b/user/dumbfork.c
+@@ -58,7 +58,7 @@ dumbfork(void)
+        // The copied value of the global variable 'thisenv'
+        // is no longer valid (it refers to the parent!).
+        // Fix it and return 0.
+-       thisenv = &envs[ENVX(sys_getenvid())];
++       // thisenv = &envs[ENVX(sys_getenvid())];
+        return 0;
+    }
+ 
+diff --git a/user/pingpongs.c b/user/pingpongs.c
+index 42f1bb1..30dcedd 100644
+--- a/user/pingpongs.c
++++ b/user/pingpongs.c
+@@ -20,14 +20,16 @@ umain(int argc, char **argv)
+    }
+ 
+    while (1) {
++       cprintf("I'm %x, value is %x\n", sys_getenvid(), val);
+        ipc_recv(&who, 0, 0);
+        cprintf("%x got %d from %x (thisenv is %p %x)\n", sys_getenvid(), val, who, thisenv, thisenv->env_id);
+        if (val == 10)
+            return;
+        ++val;
++       cprintf("send 0 from %x to %x\n", sys_getenvid(), who);
+        ipc_send(who, 0, 0, 0);
+        if (val == 10)
+            return;
+    }
+-
++   cprintf("exit");
+ }
+```
+
 ### Clock Interrupts and Preemption
 
 #### Interrupt discipline
