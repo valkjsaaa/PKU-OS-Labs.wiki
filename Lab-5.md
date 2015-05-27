@@ -20,6 +20,8 @@ Disk Access
 > General Protection fault. You should pass the "fs i/o" test in `make
 > grade`.
 
+I/O privilege is marked by `eflags` register in CPU. Thus, it can be done by modify the `tf_eflags` in `Trapframe`.
+
 ```diff
 diff --git a/kern/env.c b/kern/env.c
 index d8f3891..24eeb88 100644
@@ -59,6 +61,10 @@ The Block Cache
 > (2) `ide_read` operates in sectors, not blocks.
 
 > Use `make grade` to test your code. Your code should pass `check_super`.
+
+`bc_pgfault` needs to alloc a page for disk read and call `ide_read` to read a block from disk. `flush_block` needs to flush block by write it to disk and clear the dirty mark by re-`sys_page_map` the page to itself.
+
+**Note that there is an error in the following commit. I should store the rounded `addr` back to `addr` instead of the newly created `page_addr`. This affect the correctness of the following code.**
 
 ```diff
 diff --git a/fs/bc.c b/fs/bc.c
@@ -109,7 +115,9 @@ The Block Bitmap
 > the changed bitmap block to disk with `flush_block`, to help file system
 > consistency.
 
-> Use `make grade `to test your code. Your code should now pass `alloc_block`.
+> Use `make grade` to test your code. Your code should now pass `alloc_block`.
+
+Find the free block to iterate through bitmap. The trick here is to evaluate the whole 32-bit of each entry of `bitmap`. If there is one free block, the result is treated as `true`. If a block is located in current entry of `bitmap`. The bit index can be found by utilizing the `__builtin_ffs` function.
 
 ```diff
 diff --git a/fs/fs.c b/fs/fs.c
@@ -153,6 +161,8 @@ File Operations
 > Use make grade to test your code. Your code should pass `file_open`,
 > `file_get_block`, and `file_flush/file_truncated/file rewrite`, and
 > `testfile`.
+
+`file_block_walk` needs to find out whether filebno is located in direct blocks and indirect blocks. Notebly, only the block number is retrived and the block of block number of indirect block is allocated in this function. The actual block of data is alloc by the caller.
 
 ```diff
 diff --git a/fs/fs.c b/fs/fs.c
@@ -257,7 +267,11 @@ The file system interface
 > get a general idea of how the server functions should be structured.
 
 > Use `make grade` to test your code. Your code should pass
-> `serve_open/file_stat/file_close` and `file_read` for a score of 65/145.
+> `serve_open`/`file_stat`/`file_close` and `file_read` for a score of 65/145.
+
+`serve_read` needs to find file by `openfile_lookup` and read file by `file_read`. Then the `fd_offset` is incremented accordingly.
+
+**Note that there is an workaround for `make grade` to pass `serve_open`. I explicitly evaluate whether the `fd_offset` is the same as `f_size` to make the function return `-E_INVAL` when the file pointer is at the end of file. This turns out to be wrong in the following exercises. The reason for this fix is the wrong impelmented function in Exercise 2 making the grade script can't pass `serve_open`**
 
 ```diff
 diff --git a/fs/serv.c b/fs/serv.c
@@ -316,6 +330,8 @@ index f77f9f0..3dd2ec2 100644
 
 > Use `make grade` to test your code. Your code should pass `file_write`,
 > `file_read after file_write`, `open`, and `large file` for a score of 85/145.
+
+Similar as the exercise above.
 
 ```diff
 diff --git a/fs/serv.c b/fs/serv.c
@@ -380,6 +396,10 @@ Spawning Processes
 
 > Use `make grade` to test your code.
 
+`sys_env_set_trapframe` setup the trap frame by `e->env_tf = *tf`, the rest of the code is only trying to ensure that the `Trapframe` is not executed with an elevated privilege.
+
+**Note that there is an error in this commit. `tf->tf_eip |= 0x3` should be `tf->tf_cs |= 0x3`. This is fixed in later commit.**
+
 ```diff
 diff --git a/kern/syscall.c b/kern/syscall.c
 index eb846dc..acdc5b2 100644
@@ -429,6 +449,10 @@ Sharing library state across fork and spawn
 > loop through all page table entries in the current process (just
 > like `fork` did), copying any page mappings that have the
 > `PTE_SHARE` bit set into the child process.
+
+`duppage` should map the page with `PTE_SHARE` without the needs of makring `PTE_COW`. `copy_shared_pages` should iterate through all pages and map only the `PTE_SHARE` pages.
+
+**This commit fixed 2 bugs mentioned above.**
 
 ```diff
 diff --git a/fs/bc.c b/fs/bc.c
@@ -565,6 +589,8 @@ The keyboard interface
 > `IRQ_OFFSET+IRQ_KBD` and `serial_intr` to handle trap
 > `IRQ_OFFSET+IRQ_SERIAL`.
 
+__There are some fix for code formatting. Just ignore that...__
+
 ```diff
 diff --git a/kern/trap.c b/kern/trap.c
 index 3cd7c1b..3be418f 100644
@@ -636,6 +662,8 @@ The Shell
 > the above commands (also found in `fs/testshell.sh`) into the shell
 > and then checks that the output matches `fs/testshell.key`.
 
+Just the same with "> redirection".
+
 ```diff
 diff --git a/user/sh.c b/user/sh.c
 index 26f501a..76490bf 100644
@@ -659,19 +687,3 @@ index 26f501a..76490bf 100644
       break;
  
 ```
-
-> **Questions**
-
-> 2.  How long approximately did it take you to do this lab?
-
-> 3.  We simplified the file system this year with the goal of making
->     more time for the final project. Do you feel like you gained a
->     basic understanding of the file I/O in JOS? Feel free to suggest
->     things we could improve.
-
-**This completes the lab.** As usual, don't forget to run `make grade`
-and to write up your answers. Before handing in, use `git status` and
-`git diff` to examine your changes and don't forget to `git add
-answers-lab5.txt`. When you're ready, commit your changes with `git
-commit -am 'my solutions to lab 5'`, then `make handin` to submit your
-solution.
