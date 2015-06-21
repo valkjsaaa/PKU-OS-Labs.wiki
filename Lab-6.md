@@ -1289,9 +1289,3 @@ index 01ddc3d..d13e6f9 100644
   if ((r = send_header(req, 200)) < 0)
     goto end;
 ```
-
-> **Question**
-
-> 2.  Do you have to do anything else to ensure that this I/O
->     privilege setting is saved and restored properly when you
->     subsequently switch from one environment to another? Why?
