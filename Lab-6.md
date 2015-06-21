@@ -1006,7 +1006,7 @@ index 4e08f0f..3e16829 100644
 >     you do if the receive queue is empty and a user environment requests the
 >     next incoming packet?
 
-Similar to transmit implementation, the driver function only tries to receive a packet from network interface card. If the hardware hasn't got a received packet in qeueu, an error code will be passed to user level porgram to handle the problem. It is the same when receive queue is empty. User level program has to choose whether to retry or do something else.
+Similar to transmit implementation, the driver function only tries to receive a packet from network interface card. If the hardware hasn't got a received packet in queue, an error code will be passed to user level porgram to handle the problem. It is the same when receive queue is empty. User level program has to choose whether to retry or do something else.
 
 > **Challenge**
 
