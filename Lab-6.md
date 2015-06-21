@@ -629,6 +629,8 @@ index f577c4e..4f3b21d 100644
 > 1.  How did you structure your transmit implementation? In particular, what
 >     do you do if the transmit ring is full?
 
+The driver function only tries to sent the packet. If the hardware cannot send the packet sucessfully, an error code will be passed to user level porgram to handle the problem. It is the same when transmit ring is full. User level program has to deal with retransmission.
+
 Part B: Receiving packets and the web server
 =========================
 
@@ -1004,6 +1006,7 @@ index 4e08f0f..3e16829 100644
 >     you do if the receive queue is empty and a user environment requests the
 >     next incoming packet?
 
+Similar to transmit implementation, the driver function only tries to receive a packet from network interface card. If the hardware hasn't got a received packet in qeueu, an error code will be passed to user level porgram to handle the problem. It is the same when receive queue is empty. User level program has to choose whether to retry or do something else.
 
 > **Challenge**
 
